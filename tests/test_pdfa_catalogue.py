@@ -84,7 +84,18 @@ def test_schema_verapdf_ids_are_checked_rules():
                 }, rule_id
 
 
-@pytest.mark.parametrize('flavour', list(Flavour))
+@pytest.mark.parametrize(
+    'flavour',
+    [
+        pytest.param(
+            Flavour.PDFA_4,
+            marks=pytest.mark.skip(
+                reason='PDF/A-4 is checked by _pdfa4.py, not by JSON schemas'
+            ),
+        )
+    ]
+    + [f for f in Flavour if f is not Flavour.PDFA_4],
+)
 def test_implemented_dispositions_name_known_roles(flavour):
     """Implemented and denied rules must name existing roles or functions.
 

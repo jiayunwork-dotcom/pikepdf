@@ -45,6 +45,16 @@ def check_document(ctx: ValidationContext) -> None:
     pdf = ctx.pdf
     flavour = ctx.flavour
     model = ctx.model
+    if flavour.part == 4:
+        # ISO 19005-4 (PDF/A-4, base level) is checked directly by
+        # pikepdf.pdfa._pdfa4 instead of the schema allowlist, since its
+        # rules differ substantially (no conformance level, PDF 2.0,
+        # content-stream and CMap scans). Files checked here are written by
+        # qpdf with encryption pinned off.
+        from pikepdf.pdfa._pdfa4 import check_document as check_pdfa4
+
+        check_pdfa4(ctx)
+        return
     if model.encrypted(pdf):
         raise Deny(
             Finding(ctx.rule('6.1.3-2', '6.1.3-2'), 'trailer', "file is encrypted")
@@ -96,7 +106,7 @@ def run(
 
     Args:
         pdf: The document to check.
-        flavour: ``'1b'``, ``'2b'`` or ``'3b'``.
+        flavour: ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'`` (PDF/A-4 base).
         model: What the document looks like once written; by default the
             in-memory document is taken to be what is written.
         save_kwargs: Recorded in ``report.save_kwargs``.

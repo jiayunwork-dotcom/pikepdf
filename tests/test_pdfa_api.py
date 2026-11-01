@@ -88,7 +88,7 @@ class TestFlavour:
     def test_from_member(self):
         assert Flavour(Flavour.PDFA_2B) is Flavour.PDFA_2B
 
-    @pytest.mark.parametrize('value', ['1b', '2b', '3b'])
+    @pytest.mark.parametrize('value', ['1b', '2b', '3b', '4'])
     def test_str_and_format(self, value):
         f = Flavour(value)
         assert str(f) == value
@@ -97,9 +97,11 @@ class TestFlavour:
     def test_part_and_spec(self):
         assert Flavour('1b').part == 1
         assert Flavour('3b').part == 3
+        assert Flavour('4').part == 4
         assert Flavour('2b').spec == 'ISO_19005_2'
+        assert Flavour('4').spec == 'ISO_19005_4'
 
-    @pytest.mark.parametrize('value', ['4b', '2a', '', 'pdfa-2b'])
+    @pytest.mark.parametrize('value', ['4b', '4e', '4f', '2a', '', 'pdfa-2b'])
     def test_bad_value(self, value):
         with pytest.raises(ValueError):
             Flavour(value)

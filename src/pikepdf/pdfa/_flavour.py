@@ -14,10 +14,13 @@ class Flavour(StrEnum):
     PDFA_1B = '1b'
     PDFA_2B = '2b'
     PDFA_3B = '3b'
+    # ISO 19005-4 (PDF/A-4) has no conformance levels, so the value is just
+    # the part number; '4e' and '4f' are separate flavours not supported.
+    PDFA_4 = '4'
 
     @property
     def part(self) -> int:
-        """ISO 19005 part number (1, 2 or 3)."""
+        """ISO 19005 part number (1, 2, 3 or 4)."""
         return int(self.value[0])
 
     @property

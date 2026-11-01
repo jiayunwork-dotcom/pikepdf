@@ -89,8 +89,19 @@ def tables() -> XmpTables:
 
 
 def property_table(flavour: Flavour) -> dict[str, dict[str, str]]:
-    """Return the predefined properties for *flavour*, by namespace and name."""
-    return tables()['xmp2004' if flavour.part == 1 else 'xmp2005']
+    """Return the predefined properties for *flavour*, by namespace and name.
+
+    PDF/A-4 (ISO 19005-4:2020) uses the 2005 property set plus ``pdfaid:rev``
+    (the revision year). ``pdfaid:conformance`` stays readable so that the
+    PDF/A-4 identification check can reject its presence.
+    """
+    if flavour.part == 1:
+        return tables()['xmp2004']
+    table = tables()['xmp2005']
+    if flavour.part == 4:
+        table = {uri: dict(props) for uri, props in table.items()}
+        table[PDFAID]['rev'] = 'text'
+    return table
 
 
 def property_label(key: str, prefix: str | None = None) -> str:

@@ -108,12 +108,13 @@ class MetadataDeclaration:
 def _declares(reading: Reading, flavour: Flavour) -> bool:
     part = reading.properties.get(f'{{{_PDFAID}}}part')
     conformance = reading.properties.get(f'{{{_PDFAID}}}conformance')
-    return (
-        part is not None
-        and conformance is not None
-        and part.text == str(flavour.part)
-        and conformance.text == 'B'
-    )
+    if part is None or part.text != str(flavour.part):
+        return False
+    if flavour.part == 4:
+        # PDF/A-4 (base) has no conformance level and declares pdfaid:rev.
+        rev = reading.properties.get(f'{{{_PDFAID}}}rev')
+        return conformance is None and rev is not None and rev.text == '2020'
+    return conformance is not None and conformance.text == 'B'
 
 
 def canonicalize_xmp(pdf: Pdf, flavour: Flavour | str) -> list[str]:
@@ -142,7 +143,7 @@ def canonicalize_xmp(pdf: Pdf, flavour: Flavour | str) -> list[str]:
 
     Args:
         pdf: An open pikepdf.Pdf object
-        flavour: PDF/A flavour, ``'1b'``, ``'2b'`` or ``'3b'``
+        flavour: PDF/A flavour, ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'``
 
     Returns:
         Labels (``prefix:name``) of the properties dropped, other than the
@@ -218,15 +219,25 @@ def _canonicalize_xmp(pdf: Pdf, pdfa_flavour: Flavour) -> XmpCanonicalization:
 def add_pdfa_metadata(pdf: Pdf, part: str, conformance: str) -> None:
     """Add PDF/A XMP metadata declaration to a PDF.
 
-    pikepdf records itself as the producer and the metadata date. The
-    DocInfo entries that have XMP equivalents are then set from the XMP
-    packet, with `sync_docinfo_from_xmp`.
+    pikepdf records itself as the producer and the metadata date. For
+    PDF/A-1/2/3 the DocInfo entries that have XMP equivalents are then set
+    from the XMP packet, with `sync_docinfo_from_xmp`. PDF/A-4 declares
+    ``pdfaid:rev`` 2020 with no conformance level and leaves DocInfo
+    untouched (``prepare`` reduces or removes it).
 
     Args:
         pdf: An open pikepdf.Pdf object
-        part: PDF/A part number ('1', '2', or '3')
-        conformance: Conformance level ('A', 'B', or 'U')
+        part: PDF/A part number ('1', '2', '3' or '4')
+        conformance: Conformance level ('A', 'B', or 'U'); ignored for
+            PDF/A-4, which has no conformance level
     """
+    if str(part) == '4':
+        with pdf.open_metadata(update_docinfo=False) as meta:
+            meta['pdfaid:part'] = '4'
+            meta['pdfaid:rev'] = '2020'
+            if 'pdfaid:conformance' in meta:
+                del meta['pdfaid:conformance']
+        return
     with pdf.open_metadata(update_docinfo=False) as meta:
         meta['pdfaid:part'] = part
         meta['pdfaid:conformance'] = conformance
@@ -372,13 +383,16 @@ def declare_pdfa_metadata(pdf: Pdf, flavour: Flavour | str) -> MetadataDeclarati
     filled from DocInfo (as `canonicalize_xmp` does); the local time zone is
     attached to XMP dates without one; pikepdf is recorded as the producer
     and the metadata date; PDF/A conformance is declared; and the packet is
-    written once, in the canonical form the validator expects. The DocInfo
-    entries with XMP equivalents are then set from it (as
-    `sync_docinfo_from_xmp` does). Conformance is always declared as level B.
+    written once, in the canonical form the validator expects. For
+    PDF/A-1/2/3 the DocInfo entries with XMP equivalents are then set from
+    it (as `sync_docinfo_from_xmp` does), with conformance declared as
+    level B. PDF/A-4 instead declares pdfaid:rev 2020 with no conformance
+    level and leaves DocInfo untouched; `pikepdf.pdfa.prepare` reduces or
+    removes the /Info dictionary afterwards.
 
     Args:
         pdf: An open pikepdf.Pdf object
-        flavour: PDF/A flavour, ``'1b'``, ``'2b'`` or ``'3b'``
+        flavour: PDF/A flavour, ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'``
 
     Returns:
         What was changed.
@@ -398,9 +412,18 @@ def declare_pdfa_metadata(pdf: Pdf, flavour: Flavour | str) -> MetadataDeclarati
         'simple', text=f'pikepdf {pikepdf_version}'
     )
     properties[f'{{{_PDFAID}}}part'] = Value('simple', text=str(pdfa_flavour.part))
-    properties[f'{{{_PDFAID}}}conformance'] = Value('simple', text='B')
+    if pdfa_flavour.part == 4:
+        # PDF/A-4 (base level) declares the 2020 revision and no conformance.
+        properties.pop(f'{{{_PDFAID}}}conformance', None)
+        properties[f'{{{_PDFAID}}}rev'] = Value('simple', text='2020')
+    else:
+        properties[f'{{{_PDFAID}}}conformance'] = Value('simple', text='B')
     _write_metadata(pdf, properties)
-    _sync_docinfo(pdf, properties, pdfa_flavour)
+    if pdfa_flavour.part != 4:
+        # PDF/A-4 permits a /Info dictionary only alongside catalog
+        # /PieceInfo (and only /ModDate); the PDF/A-4 repairs reduce or
+        # remove it instead of filling it from the XMP packet.
+        _sync_docinfo(pdf, properties, pdfa_flavour)
     return MetadataDeclaration(
         xmp_dropped=canonical.dropped,
         xmp_unreadable=canonical.unreadable,

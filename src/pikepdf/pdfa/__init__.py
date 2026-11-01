@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 James R. Barlow
 # SPDX-License-Identifier: MPL-2.0
 
-"""Allowlist validator for PDF/A-1b, 2b and 3b files.
+"""Allowlist validator for PDF/A-1b, 2b, 3b and 4 (base) files.
 
 The validator approves a file only if every construct it encounters is
 recognized and known to conform. Anything it does not recognize is reported

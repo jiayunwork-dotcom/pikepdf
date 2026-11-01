@@ -28,19 +28,23 @@ def make_image_only_pdf(part: str = '2') -> pikepdf.Pdf:
     """
     buffer = BytesIO()
     with _build_image_only_pdf(part) as pdf:
-        pdf.save(buffer, **_save_kwargs(part != '1'))
+        pdf.save(buffer, **_save_kwargs(part))
     buffer.seek(0)
     return pikepdf.open(buffer)
 
 
-def _save_kwargs(object_streams: bool) -> dict:
-    return dict(
+def _save_kwargs(part: str) -> dict:
+    kwargs = dict(
         object_stream_mode=(
             pikepdf.ObjectStreamMode.generate
-            if object_streams
+            if part != '1'
             else pikepdf.ObjectStreamMode.disable
         )
     )
+    if part == '4':
+        # PDF/A-4 files must carry a PDF 2.x header.
+        kwargs['force_version'] = '2.0'
+    return kwargs
 
 
 def _build_image_only_pdf(part: str) -> pikepdf.Pdf:
@@ -87,7 +91,16 @@ def save_image_only_pdf(
     with make_image_only_pdf(part) as pdf:
         if mutate is not None:
             mutate(pdf)
-        pdf.save(path, **_save_kwargs(object_streams), **save_kwargs)
+        kwargs = _save_kwargs(part)
+        # As in the original part 1/2/3 behaviour, the caller controls the
+        # object-stream mode (part 1 tests force object streams on to check
+        # their rejection); the PDF/A-4 header pin stays.
+        kwargs['object_stream_mode'] = (
+            pikepdf.ObjectStreamMode.generate
+            if object_streams
+            else pikepdf.ObjectStreamMode.disable
+        )
+        pdf.save(path, **kwargs, **save_kwargs)
     return path
 
 
@@ -104,9 +117,11 @@ def save_candidate(pdf: pikepdf.Pdf, path: Path, part: str, **kwargs) -> Path:
     Extra keyword arguments are passed to `pikepdf.Pdf.save`.
     """
     if part == '1':
-        pdf.save(path, force_version='1.4', **_save_kwargs(False), **kwargs)
+        pdf.save(path, force_version='1.4', **_save_kwargs('1'), **kwargs)
+    elif part == '4':
+        pdf.save(path, **_save_kwargs('4'), **kwargs)
     else:
-        pdf.save(path, **_save_kwargs(True), **kwargs)
+        pdf.save(path, **_save_kwargs('2'), **kwargs)
     return path
 
 

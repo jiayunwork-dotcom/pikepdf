@@ -18,6 +18,7 @@ from pikepdf.pdfa._output_intent import (
     parse_output_intent,
     replace_output_intents,
 )
+from pikepdf.pdfa._pdfa4 import PdfA4RepairResult, repair_pdfa4
 from pikepdf.pdfa._repair import (
     EmbeddedFileRepairResult,
     add_cidsets_for_subset_cidfonts,
@@ -82,6 +83,17 @@ class PrepareResult:
         dates_zoned: The number of document dates given the local time zone.
         pdfa_declared: True if the metadata did not already declare the
             flavour's PDF/A conformance.
+        docinfo_removed: True if the trailer /Info dictionary was deleted
+            for PDF/A-4 (PDF/A-4 allows it only with catalog /PieceInfo).
+        docinfo_reduced: True if /Info was kept but reduced to /ModDate.
+        additional_actions_removed: The number of entries removed from /AA
+            additional-actions dictionaries (PDF/A-4 only).
+        file_attachments_removed: The number of /FileAttachment annotations
+            removed (PDF/A-4 only).
+        tounicode_mappings_removed: The number of ToUnicode mappings to
+            U+0000, U+FEFF or U+FFFE removed (PDF/A-4 only).
+        actualtext_pua_removed: The number of private-use characters removed
+            from marked-content ActualText (PDF/A-4 only).
     """
 
     output_intent_replaced: bool = False
@@ -102,6 +114,12 @@ class PrepareResult:
     xmp_problem: str | None = None
     dates_zoned: int = 0
     pdfa_declared: bool = False
+    docinfo_removed: bool = False
+    docinfo_reduced: bool = False
+    additional_actions_removed: int = 0
+    file_attachments_removed: int = 0
+    tounicode_mappings_removed: int = 0
+    actualtext_pua_removed: int = 0
 
     @property
     def changed(self) -> bool:
@@ -126,6 +144,12 @@ class PrepareResult:
             or self.xmp_unreadable
             or self.dates_zoned
             or self.pdfa_declared
+            or self.docinfo_removed
+            or self.docinfo_reduced
+            or self.additional_actions_removed
+            or self.file_attachments_removed
+            or self.tounicode_mappings_removed
+            or self.actualtext_pua_removed
         )
 
     def messages(self) -> list[tuple[str, str]]:
@@ -258,6 +282,59 @@ class PrepareResult:
             )
         if self.pdfa_declared:
             messages.append(('debug', "Declared PDF/A conformance in the XMP metadata"))
+        if self.docinfo_removed:
+            messages.append(
+                (
+                    'info',
+                    "Removed the document information dictionary, which PDF/A-4 "
+                    "allows only with catalog /PieceInfo",
+                )
+            )
+        if self.docinfo_reduced:
+            messages.append(
+                (
+                    'info',
+                    "Reduced the document information dictionary to /ModDate, as "
+                    "PDF/A-4 requires with catalog /PieceInfo",
+                )
+            )
+        if self.additional_actions_removed:
+            count = self.additional_actions_removed
+            messages.append(
+                (
+                    'info',
+                    f"Removed {count} additional-action dictionary "
+                    f"{'entry' if count == 1 else 'entries'} "
+                    "that PDF/A-4 does not permit",
+                )
+            )
+        if self.file_attachments_removed:
+            count = self.file_attachments_removed
+            messages.append(
+                (
+                    'warning',
+                    f"Removed {_plural(count, 'FileAttachment annotation')}, "
+                    "which PDF/A-4 does not permit",
+                )
+            )
+        if self.tounicode_mappings_removed:
+            count = self.tounicode_mappings_removed
+            messages.append(
+                (
+                    'info',
+                    f"Removed {_plural(count, 'ToUnicode mapping')} to "
+                    "U+0000, U+FEFF or U+FFFE, which PDF/A-4 does not permit",
+                )
+            )
+        if self.actualtext_pua_removed:
+            messages.append(
+                (
+                    'info',
+                    "Removed "
+                    f"{_plural(self.actualtext_pua_removed, 'private-use character')} "
+                    "from marked-content ActualText, which PDF/A-4 does not permit",
+                )
+            )
         return messages
 
     def describe(self) -> list[str]:
@@ -289,15 +366,21 @@ def prepare(
     /AFRelationship and /AF entry they lack, and the XMP metadata is
     rewritten with only what the flavour permits and a declaration of PDF/A
     conformance (level B), with the DocInfo entries set to agree with it.
+    For PDF/A-4 it declares pdfaid:part 4 and pdfaid:rev 2020 with no
+    conformance level, deletes or reduces the document information
+    dictionary, trims additional-action dictionaries to their permitted keys,
+    removes FileAttachment annotations, drops ToUnicode mappings to
+    U+0000/U+FEFF/U+FFFE and removes private-use characters from
+    marked-content ActualText; document-level JavaScript is kept.
 
     Calling `prepare` again on the same document makes no further changes
-    (except the time recorded in xmp:MetadataDate). The document must still
-    be saved with settings suited to the flavour and validated; `prepare`
-    does not convert colour, embed fonts or fix page content.
+    (except the time recorded in xmp:MetadataDate). The document must still be
+    saved with settings suited to the flavour and validated; `prepare` does
+    not convert colour, embed fonts or fix page content.
 
     Args:
         pdf: The document to change.
-        flavour: ``'1b'``, ``'2b'`` or ``'3b'``.
+        flavour: ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'`` (PDF/A-4 base).
         output_intent: ``'sRGB'`` (any case) for the sRGB profile shipped
             with pikepdf, the bytes of an ICC output profile (RGB, CMYK or
             gray; version 2 for PDF/A-1, up to version 4 otherwise), or None
@@ -329,17 +412,29 @@ def prepare(
     alternate_presentations_removed = remove_name_tree(
         pdf, pikepdf.Name.AlternatePresentations
     )
-    document_javascript_removed = remove_name_tree(pdf, pikepdf.Name.JavaScript)
+    # PDF/A-4 permits JavaScript (including document-level JavaScript), so
+    # the /Names/JavaScript tree is removed only for PDF/A-1/2/3.
+    document_javascript_removed = (
+        False
+        if pdfa_flavour.part == 4
+        else remove_name_tree(pdf, pikepdf.Name.JavaScript)
+    )
     cidsets_added = 0
     base_encodings_added = 0
     if pdfa_flavour.part == 1:
         cidsets_added = add_cidsets_for_subset_cidfonts(pdf)
-    else:
+    elif pdfa_flavour.part != 4:
         base_encodings_added = add_truetype_base_encodings(pdf)
     embedded = EmbeddedFileRepairResult()
     if pdfa_flavour.part == 3:
         embedded = repair_embedded_files(pdf)
     declaration = declare_pdfa_metadata(pdf, pdfa_flavour)
+    pdfa4 = PdfA4RepairResult()
+    if pdfa_flavour.part == 4:
+        # After the XMP identification is declared: reduce or remove /Info,
+        # trim additional actions, remove FileAttachment annotations, drop
+        # forbidden ToUnicode mappings and PUA in ActualText.
+        pdfa4 = repair_pdfa4(pdf)
     return PrepareResult(
         output_intent_replaced=replaced,
         output_intent=spec.colour_space if spec is not None else None,
@@ -359,4 +454,10 @@ def prepare(
         xmp_problem=declaration.xmp_problem,
         dates_zoned=declaration.dates_zoned,
         pdfa_declared=declaration.pdfa_declared,
+        docinfo_removed=pdfa4.info_removed,
+        docinfo_reduced=pdfa4.info_reduced,
+        additional_actions_removed=pdfa4.additional_actions_removed,
+        file_attachments_removed=pdfa4.file_attachments_removed,
+        tounicode_mappings_removed=pdfa4.tounicode_mappings_removed,
+        actualtext_pua_removed=pdfa4.actualtext_pua_removed,
     )

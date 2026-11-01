@@ -52,7 +52,7 @@ def check(pdf: Pdf, flavour: Flavour | str, **user_save_kwargs: Any) -> Report:
 
     Args:
         pdf: The document to check.
-        flavour: ``'1b'``, ``'2b'`` or ``'3b'``.
+        flavour: ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'`` (PDF/A-4 base).
         **user_save_kwargs: `pikepdf.Pdf.save` settings the caller intends
             to use, as accepted by `resolve_save_kwargs`.
 
@@ -84,7 +84,7 @@ def validate_written(
     Args:
         input_file: The saved candidate file, or a seekable binary stream
             holding it.
-        flavour: ``'1b'``, ``'2b'`` or ``'3b'``.
+        flavour: ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'`` (PDF/A-4 base).
         save_kwargs: The `pikepdf.Pdf.save` settings the file was written
             with, recorded in ``report.save_kwargs``.
 
@@ -181,7 +181,7 @@ def save(
             None, the document is saved over the file it was opened from,
             which requires ``pikepdf.open(..., allow_overwriting_input=True)``,
             as for `pikepdf.Pdf.save`.
-        flavour: ``'1b'``, ``'2b'`` or ``'3b'``.
+        flavour: ``'1b'``, ``'2b'``, ``'3b'`` or ``'4'`` (PDF/A-4 base).
         output_intent: Passed to `prepare`.
         output_condition_identifier: Passed to `prepare`.
         repair: If True, run `prepare` before writing.

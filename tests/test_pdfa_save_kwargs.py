@@ -142,6 +142,49 @@ def test_versions_2b():
         resolve_save_kwargs('2b', force_version='2.0')
 
 
+def test_versions_4():
+    kw = resolve_save_kwargs('4')
+    assert kw['force_version'] == '2.0'
+    assert kw['object_stream_mode'] == ObjectStreamMode.generate
+    # min_version is still the caller's choice within PDF 2.0
+    assert resolve_save_kwargs('4', min_version='2.0')['min_version'] == '2.0'
+    # The pinned value and its extension-level-zero tuple are accepted
+    assert resolve_save_kwargs('4', force_version='2.0')['force_version'] == '2.0'
+    assert resolve_save_kwargs('4', force_version=('2.0', 0))['force_version'] == (
+        '2.0',
+        0,
+    )
+    for bad in ['1.7', '2.1']:
+        with pytest.raises(ValueError, match='force_version'):
+            resolve_save_kwargs('4', force_version=bad)
+    with pytest.raises(ValueError, match='min_version'):
+        resolve_save_kwargs('4', min_version='2.1')
+
+
+def test_extension_level_rejected_4():
+    with pytest.raises(ValueError, match='PDF/A-4.*extension'):
+        resolve_save_kwargs('4', min_version=('2.0', 1))
+    # force_version=('2.0', 5) conflicts with the pinned '2.0' before the
+    # extension-level check is reached
+    with pytest.raises(ValueError, match='force_version'):
+        resolve_save_kwargs('4', force_version=('2.0', 5))
+
+
+def test_describe_pins_4():
+    pins = describe_pins('4')
+    assert set(COMMON_PINS) <= set(pins)
+    assert 'force_version' in pins
+    assert 'object_stream_mode' not in pins
+    assert all(isinstance(v, str) and v for v in pins.values())
+
+
+@pytest.mark.parametrize('mode', list(ObjectStreamMode))
+def test_object_stream_mode_free_for_part4(mode):
+    assert resolve_save_kwargs('4', object_stream_mode=mode)['object_stream_mode'] == (
+        mode
+    )
+
+
 def test_versions_1b():
     assert resolve_save_kwargs('1b', min_version='1.4')['min_version'] == '1.4'
     assert resolve_save_kwargs('1b', min_version='1.3')['min_version'] == '1.3'

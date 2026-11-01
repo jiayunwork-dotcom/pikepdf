@@ -39,6 +39,12 @@ _PART1_PINS: Mapping[str, tuple[object, str]] = {
     'force_version': ('1.4', 'PDF/A-1 is based on PDF 1.4'),
 }
 
+# Additionally pinned for PDF/A-4 (ISO 19005-4 is based on PDF 2.0): the
+# header must identify a PDF 2.x file, so the version is forced to 2.0.
+_PART4_PINS: Mapping[str, tuple[object, str]] = {
+    'force_version': ('2.0', 'PDF/A-4 is based on PDF 2.0'),
+}
+
 # User choices and their defaults.
 _USER_DEFAULTS: Mapping[str, object] = {
     'compress_streams': True,
@@ -61,13 +67,15 @@ PART1_PINNED_KEYS: frozenset[str] = frozenset(_PART1_PINS)
 USER_KEYS: frozenset[str] = frozenset(_USER_DEFAULTS)
 """Keys the caller may choose (subject to version limits)."""
 
-_MAX_VERSION = {1: (1, 4), 2: (1, 7), 3: (1, 7)}
+_MAX_VERSION = {1: (1, 4), 2: (1, 7), 3: (1, 7), 4: (2, 0)}
 
 
 def _pins(flavour: Flavour) -> dict[str, tuple[object, str]]:
     pins = dict(_COMMON_PINS)
     if flavour.part == 1:
         pins.update(_PART1_PINS)
+    elif flavour.part == 4:
+        pins.update(_PART4_PINS)
     return pins
 
 
@@ -162,13 +170,19 @@ def resolve_save_kwargs(flavour: Flavour | str, **user: Any) -> dict[str, Any]:
                     f"{key}={user[key]!r} is not allowed for PDF/A-{flavour}: "
                     f"the version must not exceed {limit[0]}.{limit[1]}"
                 )
-            if parsed[2] != 0 and flavour.part == 1:
+            if parsed[2] != 0 and flavour.part in (1, 4):
                 # qpdf records an extension level as an Adobe developer
                 # extensions dictionary, which PDF 1.4 does not define; the
-                # pinned force_version would discard it anyway.
+                # pinned force_version would discard it anyway. PDF 2.0
+                # deprecates developer extensions, and PDF/A-4 forbids them.
                 raise ValueError(
                     f"{key}={user[key]!r} is not allowed for PDF/A-{flavour}: "
-                    "PDF/A-1 is based on PDF 1.4, which has no extension levels"
+                    + (
+                        "PDF/A-1 is based on PDF 1.4, which has no extension levels"
+                        if flavour.part == 1
+                        else "PDF/A-4 is based on PDF 2.0, "
+                        "which has no extension levels"
+                    )
                 )
 
     result: dict[str, Any] = dict(_USER_DEFAULTS)

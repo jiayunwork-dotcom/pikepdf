@@ -86,6 +86,7 @@
     "$comment": "Prefixes (from 'namespaces') that may be declared in each flavour",
     "1b": ["rdf", "x", "dc", "xmp", "xmpMM", "xmpRights", "pdf", "pdfaid", "pdfuaid", "stRef", "stEvt"],
     "2b": ["rdf", "x", "dc", "xmp", "xmpMM", "xmpRights", "pdf", "pdfaid", "pdfuaid", "stRef", "stEvt", "photoshop"],
-    "3b": ["rdf", "x", "dc", "xmp", "xmpMM", "xmpRights", "pdf", "pdfaid", "pdfuaid", "stRef", "stEvt", "photoshop"]
+    "3b": ["rdf", "x", "dc", "xmp", "xmpMM", "xmpRights", "pdf", "pdfaid", "pdfuaid", "stRef", "stEvt", "photoshop"],
+    "4": ["rdf", "x", "dc", "xmp", "xmpMM", "xmpRights", "pdf", "pdfaid", "pdfuaid", "stRef", "stEvt", "photoshop"]
   }
 }
