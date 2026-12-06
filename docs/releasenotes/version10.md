@@ -12,6 +12,17 @@ pikepdf now declares unstable "support" for freethreading, and does not publish
 freethreading wheels. All tests seem to pass, but that's because the existing
 tests don't try to create race conditions. Must be compiled manually.
 
+## v10.4.0
+
+- Added {meth}`pikepdf.form.Form.save_cleared`, which saves a separate copy of a
+  form with selected text fields left blank for external review. The selected
+  fields' `/V`, `/DV` and `/RV` entries and the appearance streams of their
+  widgets are removed; field names, types, geometry and page order are kept.
+  Unselected fields retain their effective values and appearances, including
+  values inherited from a shared ancestor and appearance streams shared across
+  pages. The source `Pdf` is never modified, unsaved changes are included in the
+  copy, and the output is written atomically.
+
 ## v10.3.0
 
 - Fixed UnicodeDecodeError when listing keys of a dictionary containing invalid

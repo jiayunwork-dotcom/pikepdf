@@ -5,12 +5,16 @@
 
 from __future__ import annotations
 
+import io
 import logging
+import os
+import tempfile
 from abc import ABC, abstractmethod
 from collections.abc import Generator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from decimal import Decimal
+from pathlib import Path
 
 from pikepdf import (
     AcroForm,
@@ -54,6 +58,199 @@ class MultipleFieldProxy(list):
 
     def __repr__(self):
         return f"<MultipleFieldProxy: {super().__repr__()}>"
+
+
+# Value keys that must be absent (or empty) on fields cleared by
+# :meth:`Form.save_cleared`. /RV is the rich-text value of a /Tx field.
+_CLEARED_VALUE_KEYS: tuple[Name, ...] = (Name.V, Name.DV, Name.RV)
+
+
+def _validate_cleared_field_names(fields: object) -> tuple[str, ...]:
+    """Validate the ``fields`` argument of :meth:`Form.save_cleared`.
+
+    It must be a non-empty tuple of non-empty, case-sensitive fully qualified
+    field name strings, with no repeated names. Any violation raises
+    :class:`ValueError`.
+    """
+    if not isinstance(fields, tuple) or len(fields) == 0:
+        raise ValueError(
+            "fields must be a non-empty tuple of fully qualified field name strings"
+        )
+    names: list[str] = []
+    seen: set[str] = set()
+    for name in fields:
+        if not isinstance(name, str) or len(name) == 0:
+            raise ValueError(
+                "every entry in fields must be a non-empty fully qualified "
+                "field name string"
+            )
+        if name in seen:
+            raise ValueError(f"duplicate field name in fields: {name!r}")
+        seen.add(name)
+        names.append(name)
+    return tuple(names)
+
+
+def _remember_field_dict(
+    obj: Object,
+    closure_objects: list[Dictionary],
+    closure_gens: set[tuple[int, int]],
+) -> None:
+    """Add a field/widget dictionary to the set of dictionaries to clear."""
+    if not isinstance(obj, Dictionary):
+        return
+    closure_objects.append(obj)
+    if obj.is_indirect:
+        closure_gens.add(obj.objgen)
+
+
+def _add_parent_chain(
+    start: Dictionary,
+    closure_objects: list[Dictionary],
+    closure_gens: set[tuple[int, int]],
+) -> None:
+    """Add every dictionary reachable via ``/Parent`` from *start*."""
+    current = start.get(Name.Parent)
+    visited: set[tuple[int, int]] = set()
+    while isinstance(current, Dictionary):
+        if current.is_indirect:
+            gen = current.objgen
+            if gen in visited:
+                break
+            visited.add(gen)
+        _remember_field_dict(current, closure_objects, closure_gens)
+        current = current.get(Name.Parent)
+
+
+def _iter_field_tree_dicts(pdf: Pdf) -> Generator[Dictionary, None, None]:
+    """Yield every field dictionary in the AcroForm ``/Fields`` tree.
+
+    Intermediate grouping nodes and terminal fields (which may also be widget
+    annotations) are both visited by descending through ``/Kids``.
+    """
+    acroform = pdf.Root.get(Name.AcroForm)
+    if not isinstance(acroform, Dictionary):
+        return
+    fields = acroform.get(Name.Fields)
+    if not isinstance(fields, Array):
+        return
+    stack: list[Object] = list(fields)
+    visited: set[tuple[int, int]] = set()
+    while stack:
+        obj = stack.pop()
+        if not isinstance(obj, Dictionary):
+            continue
+        if obj.is_indirect:
+            gen = obj.objgen
+            if gen in visited:
+                continue
+            visited.add(gen)
+        yield obj
+        kids = obj.get(Name.Kids)
+        if isinstance(kids, Array):
+            stack.extend(kids)
+
+
+def _resolve_inherited_value(obj: Dictionary, key: Name) -> Object | None:
+    """Return the effective value of *key* on *obj*, inheriting via /Parent."""
+    current: Object = obj
+    visited: set[tuple[int, int]] = set()
+    while isinstance(current, Dictionary):
+        if current.is_indirect:
+            gen = current.objgen
+            if gen in visited:
+                return None
+            visited.add(gen)
+        if key in current:
+            return current[key]
+        current = current.get(Name.Parent)
+    return None
+
+
+def _clear_named_text_fields(pdf: Pdf, names: Sequence[str]) -> None:
+    """Clear the named text fields in the private working copy *pdf*.
+
+    See :meth:`Form.save_cleared` for the full contract. The caller is
+    responsible for ensuring *pdf* is an independent copy of the document.
+    """
+    acroform = pdf.acroform
+    closure_objects: list[Dictionary] = []
+    closure_gens: set[tuple[int, int]] = set()
+
+    # Build the closure of dictionaries that must lose their values and
+    # appearances: every hit field, its widget(s), and every /Parent ancestor
+    # reachable from either.
+    for name in names:
+        hits = acroform.get_fields_with_qualified_name(name)
+        if not hits:
+            # The public method validated the names on the source document; a
+            # faithful save/reopen round trip cannot make them disappear.
+            raise ValueError(f"No form field with fully qualified name {name!r} exists")
+        for field in hits:
+            if field.get_inheritable_field_value("/FT") != Name.Tx:
+                raise ValueError(f"Field {name!r} has effective /FT that is not /Tx")
+            _remember_field_dict(field.obj, closure_objects, closure_gens)
+            _add_parent_chain(field.obj, closure_objects, closure_gens)
+            for annot in acroform.get_annotations_for_field(field):
+                _remember_field_dict(annot.obj, closure_objects, closure_gens)
+                _add_parent_chain(annot.obj, closure_objects, closure_gens)
+
+    # Before deleting inherited values from closure ancestors, materialize
+    # the effective /V, /DV and /RV onto every other field-tree node that
+    # lacks its own copy. This preserves the effective values of unselected
+    # fields that share an ancestor with a selected field.
+    for node in _iter_field_tree_dicts(pdf):
+        if node.is_indirect and node.objgen in closure_gens:
+            continue
+        for key in _CLEARED_VALUE_KEYS:
+            if key not in node:
+                value = _resolve_inherited_value(node, key)
+                if value is not None:
+                    node[key] = value
+
+    # Strip the value keys and detach the original appearance streams from the
+    # entire closure. Shared stream objects are never deleted: removing the
+    # /AP reference from a selected widget leaves the stream reachable from any
+    # unselected widget that shares it.
+    for obj in closure_objects:
+        for key in _CLEARED_VALUE_KEYS:
+            if key in obj:
+                del obj[key]
+        if Name.AP in obj:
+            del obj[Name.AP]
+
+
+def _write_pdf_atomic(pdf: Pdf, target: Path) -> None:
+    """Write *pdf* to *target* atomically with a same-directory temp file.
+
+    *target* is expected not to exist. The PDF is first written to a temporary
+    file in *target*'s directory and then renamed into place, so readers never
+    observe a partial destination and a failure leaves no file at *target*.
+    """
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target.name}.", suffix=".cleared.tmp", dir=str(target.parent)
+    )
+    try:
+        # mkstemp creates files with mode 0600; give the temporary file the
+        # conventional creation mode (0666 modified by the process umask) so
+        # the final exported PDF is readable like a normally saved file.
+        current_umask = os.umask(0)
+        os.umask(current_umask)
+        os.fchmod(fd, 0o666 & ~current_umask)
+    finally:
+        os.close(fd)
+    try:
+        pdf.save(tmp_name)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
+    try:
+        os.replace(tmp_name, target)
+    except BaseException:
+        with suppress(OSError):
+            os.unlink(tmp_name)
+        raise
 
 
 class Form:
@@ -170,6 +367,130 @@ class Form:
     def __iter__(self):
         for name, item in self.items():
             yield item
+
+    def save_cleared(
+        self,
+        path: str | Path,
+        *,
+        fields: tuple[str, ...],
+    ) -> None:
+        """Save a copy of this document with selected text fields left blank.
+
+        The current values (``/V``), default values (``/DV``) and rich text
+        values (``/RV``) of the named fields are removed from the saved copy,
+        along with the appearance streams (``/AP``) of their widgets. The
+        fields themselves keep their names, types, flags, rectangles and page
+        order, so a recipient can open the copy in a PDF reader and fill the
+        now-empty text boxes, then save and return it.
+
+        Only the selected fields and the field/widget dictionaries on their
+        ``/Parent`` chains are modified in the copy. Fields that were not
+        selected keep their effective values, default values and widget
+        appearances. Values inherited by an unselected field from an ancestor
+        that is cleared for a selected field are copied onto the unselected
+        field first, so both requirements hold even when fields share an
+        ancestor. Appearance streams shared between selected and unselected
+        widgets are left in the document and remain referenced by the
+        unselected widgets; only the selected widgets detach their ``/AP``.
+
+        The caller's :class:`~pikepdf.Pdf` is never modified: the export is
+        produced from an independent serialized copy that includes all changes
+        made before this call (including unsaved edits). Field and widget
+        objects previously obtained from this form continue to hold their
+        original values and appearance streams and remain usable.
+
+        The destination must not already exist; the output is written via a
+        temporary file in the destination directory and atomically renamed
+        into place, so a failed write leaves no partial file at *path*.
+
+        Example — prepare a form for external review::
+
+            from pikepdf import Pdf
+            from pikepdf.form import Form
+
+            with Pdf.open("filled-form.pdf") as pdf:
+                form = Form(pdf)
+                # ...optionally apply unsaved edits to pdf/form...
+                form.save_cleared(
+                    "for-external-review.pdf",
+                    fields=("Applicant.Name", "Applicant.Email", "Signature.Text"),
+                )
+
+        The recipient then fills ``for-external-review.pdf`` normally; the
+        fields can be located again with ``Form(copy)["Applicant.Name"]``.
+
+        Args:
+            path: Where to write the cleared copy. Must not exist.
+            fields: A non-empty tuple of fully qualified field names. Names
+                are case-sensitive and must not be duplicated. Every field
+                sharing one of these names (including duplicate-name fields)
+                is cleared, and each must have an effective field type of
+                ``/Tx`` (type inherited along ``/Parent`` is honored).
+
+        Raises:
+            ValueError: *fields* is not a non-empty tuple of non-empty
+                strings, contains duplicates, names a field that does not
+                exist, or a matching field's effective ``/FT`` is not
+                ``/Tx``.
+            FileExistsError: *path* already exists.
+            OSError: The cleared copy could not be written to *path*. No
+                partial file is left at *path*.
+        """
+        names = _validate_cleared_field_names(fields)
+
+        # Validate everything against the live document before producing the
+        # copy. This is read-only, so any ValueError leaves the caller's Pdf
+        # and all previously obtained field/widget objects untouched.
+        for name in names:
+            hits = self._acroform.get_fields_with_qualified_name(name)
+            if not hits:
+                raise ValueError(
+                    f"No form field with fully qualified name {name!r} exists"
+                )
+            for field in hits:
+                effective_type = field.get_inheritable_field_value("/FT")
+                if effective_type != Name.Tx:
+                    raise ValueError(
+                        f"Field {name!r} has effective /FT "
+                        f"{effective_type!r}, which is not /Tx; only text "
+                        "fields can be cleared with save_cleared"
+                    )
+
+        target = Path(path)
+        if os.path.lexists(target):
+            raise FileExistsError(f"Refusing to overwrite existing file: {target}")
+
+        # Snapshot the live document (including unsaved in-memory changes) and
+        # reopen the snapshot as an independent Pdf. All clearing work happens
+        # on this copy, never on self._pdf.
+        snapshot = io.BytesIO()
+        work: Pdf | None = None
+        try:
+            try:
+                self._pdf.save(snapshot)
+            except OSError:
+                raise
+            except Exception as exc:
+                raise OSError(
+                    f"Failed to snapshot the PDF before clearing fields: {exc}"
+                ) from exc
+            snapshot.seek(0)
+            work = Pdf.open(snapshot)
+
+            _clear_named_text_fields(work, names)
+
+            try:
+                _write_pdf_atomic(work, target)
+            except OSError:
+                raise
+            except Exception as exc:
+                raise OSError(
+                    f"Failed to write cleared PDF to {target}: {exc}"
+                ) from exc
+        finally:
+            if work is not None:
+                work.close()
+            snapshot.close()
 
     def _wrap(self, field: AcroFormField, name: str):
         if field.is_text:

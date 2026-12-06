@@ -260,3 +260,54 @@ library, such as [Pillow](https://pillow.readthedocs.io/en/stable/) to convert i
 
 >>> sig_pdf = Pdf.open(img_as_pdf)
 ```
+
+## Preparing a Form for External Review
+
+A common workflow is to fill a form with the information you already have, then send it
+to an external reviewer who must complete a few remaining text boxes. Rather than deleting
+the whole form or rebuilding it, use
+{meth}`pikepdf.form.Form.save_cleared` to write a separate copy in which the selected
+text fields are blank:
+
+```python
+from pikepdf import Pdf
+from pikepdf.form import Form
+
+with Pdf.open("filled-form.pdf") as pdf:
+    form = Form(pdf)
+    form.save_cleared(
+        "for-external-review.pdf",
+        fields=("Applicant.Name", "Applicant.Email", "Review.Comments"),
+    )
+```
+
+The `fields` argument is a non-empty tuple of fully qualified field names. Names are
+case-sensitive, may not repeat, and every field sharing a name (including duplicate-name
+fields) is cleared. Each matched field must be a text field whose effective `/FT` is
+`/Tx` (a type inherited from a `/Parent` dictionary is honored); otherwise `ValueError`
+is raised. The destination path must not already exist, or `FileExistsError` is raised.
+
+For each selected field, the exported copy removes the current value (`/V`), default
+value (`/DV`) and rich-text value (`/RV`) from the field, its widget annotation(s) and
+every dictionary on their `/Parent` chains. The widget's page, rectangle and position in
+the page's annotation order are unchanged, and its original appearance stream is detached
+from the widget, so the box renders blank until the recipient types into it. After
+reopening the copy, the fields are still found by their original full names through
+`Form(copy)[name]` and remain editable and saveable.
+
+Fields that were not selected are untouched: their effective values, default values and
+widget appearances are preserved. This holds even when a selected and an unselected field
+inherit a value from the same ancestor (the inherited value is materialized onto the
+unselected branch before the ancestor is cleared) or when widgets on different pages
+share an appearance stream (only the selected widgets detach their `/AP`; the shared
+stream remains for the unselected widgets). Page content and non-widget annotations are
+also left exactly as they were.
+
+The export is produced from an independent copy of the live document, so any changes
+made before the call — including unsaved edits — are included, while the original
+`Pdf` and any field or widget objects already obtained from the `Form` keep their values
+and appearances and remain usable. The output is written to a temporary file in the
+destination directory and atomically renamed into place; a write failure raises `OSError`
+and leaves no partial file at the destination. A complete runnable example is available at
+`examples/save_cleared_for_review.py`.
+
