@@ -12,6 +12,16 @@ pikepdf now declares unstable "support" for freethreading, and does not publish
 freethreading wheels. All tests seem to pass, but that's because the existing
 tests don't try to create race conditions. Must be compiled manually.
 
+## v10.4.0
+
+- Added `Pdf.remove_embedded_attachment()`, which removes an embedded
+  attachment together with the `/GoToE` actions in link annotations and
+  outline items that target it directly. Previously, deleting an attachment
+  (for example with `del pdf.attachments[name]`) left those jumps in place, so
+  a later attachment registered under the same name would be opened by the
+  stale actions. The link annotations, rectangles and bookmark structure are
+  preserved; only the matching actions are removed.
+
 ## v10.3.0
 
 - Fixed UnicodeDecodeError when listing keys of a dictionary containing invalid

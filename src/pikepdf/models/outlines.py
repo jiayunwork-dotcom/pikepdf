@@ -12,6 +12,7 @@ from itertools import chain
 from typing import cast
 
 from pikepdf._core import Page, Pdf
+from pikepdf.models._embedded_files import _is_direct_gotoe
 from pikepdf.objects import Array, Dictionary, Name, Object, String
 
 
@@ -311,6 +312,10 @@ class Outline:
 
     def __enter__(self):
         self._updating = True
+        open_outlines = getattr(self._pdf, '_open_outlines', None)
+        if open_outlines is None:
+            open_outlines = self._pdf._open_outlines = set()
+        open_outlines.add(self)
         return self
 
     def __exit__(self, exc_type, exc_val, exc_tb):
@@ -320,6 +325,31 @@ class Outline:
             self._save()
         finally:
             self._updating = False
+            open_outlines = getattr(self._pdf, '_open_outlines', None)
+            if open_outlines is not None:
+                open_outlines.discard(self)
+
+    def _on_embedded_attachment_removed(self, name: str) -> None:
+        """Drop actions targeting a removed attachment from loaded items.
+
+        Called when an embedded attachment is removed while this outline is
+        open. The document tree has already had its matching ``/A`` entries
+        deleted; mirror that change onto any items already read into
+        :attr:`root` so they neither report a stale action nor write one back
+        on exit.
+        """
+        if self._root is None:
+            return
+        for item in self._iter_items(self._root):
+            action = item.action
+            if action is not None and _is_direct_gotoe(action, name):
+                item.action = None
+
+    @staticmethod
+    def _iter_items(items: Iterable[OutlineItem]):
+        for item in items:
+            yield item
+            yield from Outline._iter_items(item.children)
 
     def _save_level_outline(
         self,

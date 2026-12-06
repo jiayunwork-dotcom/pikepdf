@@ -84,6 +84,34 @@ You may find it useful to set `pdf.root.PageMode = Name.UseAttachments`. This
 tells the PDF viewer to open a pane that lists all attachments in the PDF. Note
 that it is up to the PDF viewer to implement and honor this request.
 
+## Removing an attachment and its stale links
+
+Deleting an attachment with `del pdf.attachments[name]` removes only the
+embedded file. Any link annotations or outline (bookmark) items that used a
+`/GoToE` action to open that file are left behind as dangling jumps. If another
+file is later attached under the same name, those stale jumps silently open the
+new file instead.
+
+Use {meth}`pikepdf.Pdf.remove_embedded_attachment` to remove the attachment and
+clean up the jumps that target it directly. The matching actions are removed
+from `/Link` annotations (the annotations and their rectangles are kept) and
+from the outline tree (titles, ordering and children are kept); all other
+actions and attachments are untouched.
+
+```{eval-rst}
+.. doctest::
+
+    >>> pdf.attachments['README.md'] = b'contents'
+    >>> pdf.remove_embedded_attachment('README.md')
+    >>> 'README.md' in pdf.attachments
+    False
+```
+
+The *name* is a case-sensitive, non-empty string. A malformed name raises
+`ValueError`, and an unknown name raises `KeyError`; in either case nothing in
+the document is modified. To delete an attachment while deliberately keeping
+its actions, use `del pdf.attachments[name]` as before.
+
 ## Creating attachment annotations
 
 You can also create PDF Annotations and Actions that contain attached files.

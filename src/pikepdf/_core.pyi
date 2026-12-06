@@ -2340,6 +2340,36 @@ class Pdf:
                 fixed (i.e. reproduced as new objects) or raise an
                 ``OutlineStructureError``.
         """
+    def remove_embedded_attachment(self, name: str) -> None:
+        """Remove an embedded attachment and stale actions that target it.
+
+        Deletes the attachment registered as *name* from
+        :attr:`Pdf.attachments`, along with every ``/GoToE`` action that
+        targets that attachment directly. A direct target is an action whose
+        ``/S`` is ``/GoToE``, that has no ``/F``, and whose ``/T`` dictionary
+        has ``/R`` equal to ``/C``, ``/N`` equal to *name* as a PDF string,
+        and no nested ``/T`` dictionary.
+
+        Matching actions are removed from ``/Link`` annotations on all pages
+        (the annotations and their rectangles are retained) and from the
+        outline/bookmark tree (titles, ordering and children are retained).
+        Other actions, attachments and objects are left untouched. This keeps
+        a dangling action from opening a different file if a new attachment is
+        later registered under the same name. Use
+        ``del pdf.attachments[name]`` directly to remove an attachment without
+        cleaning up its actions.
+
+        Args:
+            name: Case-sensitive, non-empty name of the attachment to remove.
+
+        Raises:
+            ValueError: If *name* is not a non-empty string. Nothing is
+                modified.
+            KeyError: If no attachment is registered under *name*. Nothing is
+                modified.
+
+        .. versionadded:: 10.4
+        """
     def remove_unreferenced_resources(self) -> None:
         """Remove from /Resources any object not referenced in page's contents.
 

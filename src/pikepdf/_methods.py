@@ -336,6 +336,36 @@ class Extend_Pdf:
     def open_outline(self, max_depth: int = 15, strict: bool = False) -> Outline:
         return Outline(self, max_depth=max_depth, strict=strict)
 
+    def remove_embedded_attachment(self, name: str) -> None:
+        """Remove an embedded attachment and stale actions that target it.
+
+        Deletes the attachment registered as *name* from
+        :attr:`Pdf.attachments`, along with every ``/GoToE`` action that
+        targets that attachment directly. Matching actions are removed from
+        ``/Link`` annotations on all pages (the annotations and their
+        rectangles are retained) and from the outline/bookmark tree (titles,
+        ordering and children are retained). Other actions, attachments and
+        objects are left untouched.
+
+        This prevents a dangling action from opening a different file when a
+        new attachment is later registered under the same name. To remove an
+        attachment without cleaning up actions, use
+        ``del pdf.attachments[name]`` directly.
+
+        Args:
+            name: Case-sensitive, non-empty name of the attachment to remove.
+
+        Raises:
+            ValueError: If *name* is not a non-empty string. Attachments,
+                link actions and outline actions are left unchanged.
+            KeyError: If no attachment is registered under *name*.
+                Attachments, link actions and outline actions are left
+                unchanged.
+        """
+        from pikepdf.models._embedded_files import remove_embedded_attachment
+
+        return remove_embedded_attachment(self, name)
+
     def make_stream(self, data: bytes, d=None, **kwargs) -> Stream:
         return Stream(self, data, d, **kwargs)
 
